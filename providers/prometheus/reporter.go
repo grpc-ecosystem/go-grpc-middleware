@@ -120,25 +120,22 @@ func (rep *reportable) reporter(ctx context.Context, sm *ServerMetrics, cm *Clie
 		r.exemplar = c.exemplarFn(ctx)
 	}
 
-	// Extract context labels if labelsFn is configured and we're on server side
-	if c.labelsFn != nil {
-		var contextLabelNames []string
-		if kind == KindServer && sm != nil {
-			contextLabelNames = sm.contextLabelNames
-		} else if kind == KindClient && cm != nil {
-			contextLabelNames = cm.contextLabelNames
-		}
+	var contextLabelNames []string
+	if kind == KindServer && sm != nil {
+		contextLabelNames = sm.contextLabelNames
+	} else if kind == KindClient && cm != nil {
+		contextLabelNames = cm.contextLabelNames
+	}
 
+	// Always provide a value for every configured context label, so the label cardinality matches
+	// the metrics even when no WithLabelsFromContext option was passed to the interceptor.
+	r.contextLabels = make([]string, len(contextLabelNames))
+	if c.labelsFn != nil {
 		contextLabelMap := c.labelsFn(ctx)
-		// Extract context label values in the order defined by the server metrics
-		r.contextLabels = make([]string, len(contextLabelNames))
+		// Extract context label values in the order defined by the metrics.
+		// Labels missing from the context keep the empty string value.
 		for i, labelName := range contextLabelNames {
-			if value, exists := contextLabelMap[labelName]; exists {
-				r.contextLabels[i] = value
-			} else {
-				// Use empty string if label not found in context
-				r.contextLabels[i] = ""
-			}
+			r.contextLabels[i] = contextLabelMap[labelName]
 		}
 	}
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -466,4 +467,55 @@ func TestClientContextLabelsWithHistogram(t *testing.T) {
 
 	// Verify histogram has recorded a sample
 	assert.Equal(t, uint64(1), *metric.Histogram.SampleCount)
+}
+
+func TestContextLabelsWithoutLabelsFromContext(t *testing.T) {
+	meta := interceptors.CallMeta{
+		Typ:     interceptors.Unary,
+		Service: "testpb.PingService",
+		Method:  "Ping",
+	}
+
+	t.Run("server", func(t *testing.T) {
+		serverMetrics := NewServerMetrics(
+			WithContextLabels("user_id", "tenant_id"),
+			WithServerHandlingTimeHistogram(),
+		)
+		reg := prometheus.NewRegistry()
+		reg.MustRegister(serverMetrics)
+
+		// No WithLabelsFromContext option: context labels must default to empty values instead of panicking.
+		rep := &reportable{serverMetrics: serverMetrics}
+		require.NotPanics(t, func() {
+			reporter, _ := rep.ServerReporter(context.Background(), meta)
+			reporter.PostMsgReceive(nil, nil, time.Millisecond)
+			reporter.PostMsgSend(nil, nil, time.Millisecond)
+			reporter.PostCall(nil, time.Millisecond)
+		})
+
+		handled := serverMetrics.serverHandledCounter.WithLabelValues(string(interceptors.Unary), meta.Service, meta.Method, codes.OK.String(), "", "")
+		assert.InDelta(t, 1.0, testutil.ToFloat64(handled), 0)
+	})
+
+	t.Run("client", func(t *testing.T) {
+		clientMetrics := NewClientMetrics(
+			WithClientContextLabels("user_id", "tenant_id"),
+			WithClientHandlingTimeHistogram(),
+			WithClientStreamRecvHistogram(),
+			WithClientStreamSendHistogram(),
+		)
+		reg := prometheus.NewRegistry()
+		reg.MustRegister(clientMetrics)
+
+		rep := &reportable{clientMetrics: clientMetrics}
+		require.NotPanics(t, func() {
+			reporter, _ := rep.ClientReporter(context.Background(), meta)
+			reporter.PostMsgSend(nil, nil, time.Millisecond)
+			reporter.PostMsgReceive(nil, nil, time.Millisecond)
+			reporter.PostCall(nil, time.Millisecond)
+		})
+
+		handled := clientMetrics.clientHandledCounter.WithLabelValues(string(interceptors.Unary), meta.Service, meta.Method, codes.OK.String(), "", "")
+		assert.InDelta(t, 1.0, testutil.ToFloat64(handled), 0)
+	})
 }
