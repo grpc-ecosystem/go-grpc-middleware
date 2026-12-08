@@ -37,3 +37,21 @@ func TestBackoffExponentialWithJitterBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestBackoffExponentialWithJitterZeroScalar(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		backoff BackoffFunc
+	}{
+		{name: "BackoffExponentialWithJitter", backoff: BackoffExponentialWithJitter(0, 0.10)},
+		{name: "BackoffExponentialWithJitterBounded", backoff: BackoffExponentialWithJitterBounded(0, 0.10, 10*time.Second)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := 0; i < 64; i++ {
+				if waitFor := tc.backoff(context.Background(), uint(i)); waitFor != 0 {
+					t.Fatalf("expected zero backoff for zero scalar, got %v for attempt %d", waitFor, i)
+				}
+			}
+		})
+	}
+}
