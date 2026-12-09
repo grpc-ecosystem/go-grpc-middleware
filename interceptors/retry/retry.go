@@ -200,6 +200,8 @@ func (s *serverStreamingRetryingStream) RecvMsg(m any) error {
 		s.callOpts.onRetryCallback(s.parentCtx, attempt, lastErr)
 		newStream, err := s.reestablishStreamAndResendBuffer(s.parentCtx)
 		if err != nil {
+			// Keep the latest error, so the next backoff, retry callback and final result reflect it.
+			lastErr = err
 			// Retry dial and transport errors of establishing stream as grpc doesn't retry.
 			if isRetriable(err, s.callOpts) {
 				continue
