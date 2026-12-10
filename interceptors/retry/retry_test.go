@@ -612,3 +612,36 @@ func TestStreamClientInterceptorRespectsRetryInfo(t *testing.T) {
 	require.Equal(t, 2, attempts)
 	require.GreaterOrEqual(t, time.Since(start), delay)
 }
+
+func TestStreamClientInterceptorReportsLatestReconnectError(t *testing.T) {
+	const delay = 100 * time.Millisecond
+	recvErr := status.Error(codes.Unavailable, "stream broken")
+	reconnectErr := retryInfoErr(t, delay)
+	attempts := 0
+	streamer := func(context.Context, *grpc.StreamDesc, *grpc.ClientConn, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+		attempts++
+		if attempts == 1 {
+			return &failingClientStream{RecvMsgErr: recvErr}, nil
+		}
+		return nil, reconnectErr
+	}
+
+	var callbackErrs []error
+	interceptor := StreamClientInterceptor(
+		WithMax(3),
+		WithBackoff(BackoffLinear(0)),
+		WithOnRetryCallback(func(_ context.Context, _ uint, err error) {
+			callbackErrs = append(callbackErrs, err)
+		}),
+	)
+	stream, err := interceptor(t.Context(), &grpc.StreamDesc{ServerStreams: true}, nil, "/test/stream", streamer)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = stream.RecvMsg(nil)
+	require.ErrorIs(t, err, reconnectErr)
+	require.Equal(t, 3, attempts)
+	require.Equal(t, []error{recvErr, reconnectErr}, callbackErrs)
+	// The RetryInfo delay of the failed reconnect must be honoured before the next attempt.
+	require.GreaterOrEqual(t, time.Since(start), delay)
+}
