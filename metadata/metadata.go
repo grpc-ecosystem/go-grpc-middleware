@@ -83,7 +83,7 @@ func (m MD) ToIncoming(ctx context.Context) context.Context {
 //
 // The function is binary-key safe.
 func (m MD) Get(key string) string {
-	k, _ := encodeKeyValue(key, "")
+	k := strings.ToLower(key)
 	vv, ok := m[k]
 	if !ok {
 		return ""
@@ -98,7 +98,7 @@ func (m MD) Get(key string) string {
 // The function is binary-key safe.
 
 func (m MD) Del(key string) MD {
-	k, _ := encodeKeyValue(key, "")
+	k := strings.ToLower(key)
 	delete(m, k)
 	return m
 }
@@ -109,8 +109,8 @@ func (m MD) Del(key string) MD {
 //
 // The function is binary-key safe.
 func (m MD) Set(key, value string) MD {
-	k, v := encodeKeyValue(key, value)
-	m[k] = []string{v}
+	k := strings.ToLower(key)
+	m[k] = []string{value}
 	return m
 }
 
@@ -120,7 +120,7 @@ func (m MD) Set(key, value string) MD {
 //
 // The function is binary-key safe.
 func (m MD) Add(key, value string) MD {
-	k, v := encodeKeyValue(key, value)
-	m[k] = append(m[k], v)
+	k := strings.ToLower(key)
+	m[k] = append(m[k], value)
 	return m
 }

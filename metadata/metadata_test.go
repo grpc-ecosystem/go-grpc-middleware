@@ -52,6 +52,18 @@ func TestNiceMD_Set(t *testing.T) {
 	assert.Equal(t, []string{"another"}, md["newkey"], "set should override new keys")
 }
 
+func TestNiceMD_SetGetBinary(t *testing.T) {
+	// gRPC encodes "-bin" values on the wire itself, so they must be kept as raw bytes in the metadata.
+	md := metadata.MD(grpcMetadata.Pairs(testPairs...))
+	md.Set("another-key-bin", "binarydata")
+	assert.Equal(t, "binarydata", md.Get("another-key-bin"), "set and get of binary key should round-trip")
+	assert.Equal(t, []string{"binarydata"}, md["another-key-bin"], "binary values should not be pre-encoded")
+
+	md.Add("another-key-bin", "\x00\x01")
+	assert.Equal(t, []string{"binarydata", "\x00\x01"}, md["another-key-bin"], "added binary values should not be pre-encoded")
+	assert.Equal(t, []string{"binarydata", "\x00\x01"}, grpcMetadata.MD(md).Get("another-key-bin"), "values should match what grpc metadata returns")
+}
+
 func TestNiceMD_Clone(t *testing.T) {
 	md := metadata.MD(grpcMetadata.Pairs(testPairs...))
 	fullCopied := md.Clone()
