@@ -8,6 +8,20 @@ import (
 	"time"
 )
 
+func TestBackoffExponential(t *testing.T) {
+	scalar := 100 * time.Millisecond
+	backoffFunc := BackoffExponential(scalar)
+	var prev time.Duration
+	// use 64 so we are past number of attempts where the duration multiplication would overflow
+	for i := 1; i < 64; i++ {
+		waitFor := backoffFunc(context.Background(), uint(i))
+		if waitFor < prev {
+			t.Fatalf("BackoffExponential(%d) = %v; want >= %v (previous attempt)", i, waitFor, prev)
+		}
+		prev = waitFor
+	}
+}
+
 func TestBackoffExponentialWithJitter(t *testing.T) {
 	scalar := 100 * time.Millisecond
 	jitterFrac := 0.10

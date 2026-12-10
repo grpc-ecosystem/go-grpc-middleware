@@ -50,7 +50,13 @@ func BackoffLinearWithJitter(waitBetween time.Duration, jitterFraction float64) 
 // retry with a scalar of 100ms is 100ms, while the 5th attempt would be 1.6s.
 func BackoffExponential(scalar time.Duration) BackoffFunc {
 	return func(ctx context.Context, attempt uint) time.Duration {
-		return scalar * time.Duration(exponentBase2(attempt))
+		exp := exponentBase2(attempt)
+		dur := scalar * time.Duration(exp)
+		// Check for overflow in duration multiplication
+		if scalar != 0 && dur/scalar != time.Duration(exp) {
+			return time.Duration(math.MaxInt64)
+		}
+		return dur
 	}
 }
 
