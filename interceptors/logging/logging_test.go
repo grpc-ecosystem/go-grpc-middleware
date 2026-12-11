@@ -6,6 +6,7 @@ package logging
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -59,4 +60,22 @@ func TestAddFields(t *testing.T) {
 	// First context should have updated values.
 	f = ExtractFields(c)
 	require.Equal(t, Fields{"a", "1", "b", "2", "c", "3"}, f)
+}
+
+func TestDurationToTimeMillisFields(t *testing.T) {
+	for _, tc := range []struct {
+		duration time.Duration
+		want     string
+	}{
+		{duration: 0, want: "0"},
+		{duration: 1500 * time.Nanosecond, want: "0.001"},
+		{duration: 1234 * time.Microsecond, want: "1.234"},
+		{duration: 1500 * time.Millisecond, want: "1500"},
+		{duration: 20 * time.Minute, want: "1200000"},
+		{duration: 3*time.Hour + 123456*time.Microsecond, want: "10800123.456"},
+	} {
+		t.Run(tc.duration.String(), func(t *testing.T) {
+			require.Equal(t, Fields{"grpc.time_ms", tc.want}, DurationToTimeMillisFields(tc.duration))
+		})
+	}
 }
