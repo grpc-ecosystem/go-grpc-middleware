@@ -22,7 +22,18 @@ func BackoffLinear(waitBetween time.Duration) BackoffFunc {
 // For example for 10s and jitter 0.1, it will return a time within [9s, 11s])
 func jitterUp(duration time.Duration, jitter float64) time.Duration {
 	multiplier := jitter * (rand.Float64()*2 - 1)
-	return time.Duration(float64(duration) * (1 + multiplier))
+	jittered := float64(duration) * (1 + multiplier)
+	// The float64 product can reach or exceed MaxInt64 when duration is
+	// already close to it (e.g. BackoffExponentialWithJitter with a large
+	// scalar at a high attempt). Converting such a value back to
+	// time.Duration wraps to a negative duration (MinInt64 on amd64), so
+	// the caller would stop waiting between retries and retry in a tight
+	// loop — the same failure mode #840 fixed for the non-jittered
+	// exponential backoff. Clamp to the maximum duration instead.
+	if jittered >= float64(math.MaxInt64) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(jittered)
 }
 
 // exponentBase2 computes 2^(a-1) where a >= 1. If a is 0, the result is 1.
