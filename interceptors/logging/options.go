@@ -5,7 +5,7 @@ package logging
 
 import (
 	"context"
-	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
@@ -204,7 +204,7 @@ var DefaultDurationToFields = DurationToTimeMillisFields
 
 // DurationToTimeMillisFields converts the duration to milliseconds and uses the key `grpc.time_ms`.
 func DurationToTimeMillisFields(duration time.Duration) Fields {
-	return Fields{"grpc.time_ms", fmt.Sprintf("%v", durationToMilliseconds(duration))}
+	return Fields{"grpc.time_ms", strconv.FormatFloat(durationToMilliseconds(duration), 'f', -1, 64)}
 }
 
 // DurationToDurationField uses a Duration field to log the request duration
@@ -213,8 +213,8 @@ func DurationToDurationField(duration time.Duration) Fields {
 	return Fields{"grpc.duration", duration.String()}
 }
 
-func durationToMilliseconds(duration time.Duration) float32 {
-	return float32(duration.Nanoseconds()/1000) / 1000
+func durationToMilliseconds(duration time.Duration) float64 {
+	return float64(duration.Microseconds()) / 1000
 }
 
 // WithTimestampFormat customizes the timestamps emitted in the log fields.
