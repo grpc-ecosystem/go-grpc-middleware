@@ -4,6 +4,7 @@ package retry
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 )
@@ -67,5 +68,42 @@ func TestBackoffExponentialWithJitterZeroScalar(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBackoffExponentialWithJitterLargeScalar(t *testing.T) {
+	// With a 1s scalar, attempt 34 already computes a base wait of ~8.6e18ns,
+	// within one jitter step of MaxInt64. Before the jitterUp clamp, the
+	// float64 product could exceed MaxInt64 and come back as a negative
+	// duration, so the interceptor would stop waiting between retries.
+	// Each attempt is sampled repeatedly because the jitter is random.
+	scalar := time.Second
+	jitterFrac := 0.10
+	backoffFunc := BackoffExponentialWithJitter(scalar, jitterFrac)
+	for i := 0; i < 64; i++ {
+		for sample := 0; sample < 50; sample++ {
+			waitFor := backoffFunc(context.Background(), uint(i))
+			if waitFor < 0 {
+				t.Fatalf("BackoffExponentialWithJitter(%d) = %v; want >= 0", i, waitFor)
+			}
+			if waitFor > time.Duration(math.MaxInt64) {
+				t.Fatalf("BackoffExponentialWithJitter(%d) = %v; want <= MaxInt64", i, waitFor)
+			}
+		}
+	}
+}
+
+func TestJitterUpDoesNotOverflow(t *testing.T) {
+	// jitterUp converts through float64, so a duration already at MaxInt64
+	// overflows back to a negative duration whenever the random jitter
+	// rolls positive. Sampled in a loop because the jitter is random.
+	for i := 0; i < 1000; i++ {
+		got := jitterUp(time.Duration(math.MaxInt64), 0.5)
+		if got < 0 {
+			t.Fatalf("jitterUp(MaxInt64, 0.5) = %v; want >= 0", got)
+		}
+		if got > time.Duration(math.MaxInt64) {
+			t.Fatalf("jitterUp(MaxInt64, 0.5) = %v; want <= MaxInt64", got)
+		}
 	}
 }
