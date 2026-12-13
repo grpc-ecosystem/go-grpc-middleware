@@ -5,10 +5,14 @@ package logging
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestFieldsInjectExtractFromContext(t *testing.T) {
@@ -76,6 +80,26 @@ func TestDurationToTimeMillisFields(t *testing.T) {
 	} {
 		t.Run(tc.duration.String(), func(t *testing.T) {
 			require.Equal(t, Fields{"grpc.time_ms", tc.want}, DurationToTimeMillisFields(tc.duration))
+		})
+	}
+}
+
+func TestDefaultErrorToCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want codes.Code
+	}{
+		{name: "nil", err: nil, want: codes.OK},
+		{name: "status", err: status.Error(codes.NotFound, "not found"), want: codes.NotFound},
+		{name: "wrapped status", err: fmt.Errorf("wrapped: %w", status.Error(codes.Aborted, "aborted")), want: codes.Aborted},
+		{name: "plain error", err: errors.New("boom"), want: codes.Unknown},
+		{name: "context canceled", err: context.Canceled, want: codes.Canceled},
+		{name: "context deadline exceeded", err: context.DeadlineExceeded, want: codes.DeadlineExceeded},
+		{name: "wrapped context canceled", err: fmt.Errorf("wrapped: %w", context.Canceled), want: codes.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, DefaultErrorToCode(tc.err))
 		})
 	}
 }
