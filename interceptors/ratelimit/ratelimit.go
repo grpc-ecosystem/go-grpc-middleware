@@ -5,6 +5,7 @@ package ratelimit
 
 import (
 	"context"
+	"fmt"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -14,6 +15,8 @@ import (
 // Limiter defines the interface to perform request rate limiting.
 // If Limit function returns an error, the request will be rejected with the gRPC codes.ResourceExhausted and the provided error.
 // Otherwise, the request will pass.
+// If the error carries a gRPC status with details (for example google.rpc.RetryInfo), those details are kept on the
+// returned status so that clients can act on them.
 type Limiter interface {
 	Limit(ctx context.Context) error
 }
@@ -22,7 +25,7 @@ type Limiter interface {
 func UnaryServerInterceptor(limiter Limiter) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		if err := limiter.Limit(ctx); err != nil {
-			return nil, status.Errorf(codes.ResourceExhausted, "%s is rejected by grpc_ratelimit middleware, please retry later. %s", info.FullMethod, err)
+			return nil, rejectedError(info.FullMethod, err)
 		}
 		return handler(ctx, req)
 	}
@@ -32,7 +35,7 @@ func UnaryServerInterceptor(limiter Limiter) grpc.UnaryServerInterceptor {
 func StreamServerInterceptor(limiter Limiter) grpc.StreamServerInterceptor {
 	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		if err := limiter.Limit(stream.Context()); err != nil {
-			return status.Errorf(codes.ResourceExhausted, "%s is rejected by grpc_ratelimit middleware, please retry later. %s", info.FullMethod, err)
+			return rejectedError(info.FullMethod, err)
 		}
 		return handler(srv, stream)
 	}
@@ -47,7 +50,7 @@ func UnaryClientInterceptor(limiter Limiter) grpc.UnaryClientInterceptor {
 		invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
 	) error {
 		if err := limiter.Limit(ctx); err != nil {
-			return status.Errorf(codes.ResourceExhausted, "%s is rejected by grpc_ratelimit middleware, please retry later. %s", method, err)
+			return rejectedError(method, err)
 		}
 		return invoker(ctx, method, req, reply, cc, opts...)
 	}
@@ -60,8 +63,23 @@ func UnaryClientInterceptor(limiter Limiter) grpc.UnaryClientInterceptor {
 func StreamClientInterceptor(limiter Limiter) grpc.StreamClientInterceptor {
 	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 		if err := limiter.Limit(ctx); err != nil {
-			return nil, status.Errorf(codes.ResourceExhausted, "%s is rejected by grpc_ratelimit middleware, please retry later. %s", method, err)
+			return nil, rejectedError(method, err)
 		}
 		return streamer(ctx, desc, cc, method, opts...)
 	}
+}
+
+// rejectedError builds the ResourceExhausted error returned when the limiter rejects a request.
+// If err carries a gRPC status with details, the details are copied onto the returned status.
+func rejectedError(method string, err error) error {
+	st := status.New(codes.ResourceExhausted,
+		fmt.Sprintf("%s is rejected by grpc_ratelimit middleware, please retry later. %s", method, err))
+	if limiterSt, ok := status.FromError(err); ok && len(limiterSt.Proto().GetDetails()) > 0 {
+		// Copy the encoded details as they are, rather than decoding them for WithDetails, so that detail types
+		// unknown to this binary are kept too.
+		p := st.Proto()
+		p.Details = limiterSt.Proto().GetDetails()
+		return status.FromProto(p).Err()
+	}
+	return st.Err()
 }
