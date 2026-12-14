@@ -7,10 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -102,4 +105,62 @@ func TestDefaultErrorToCode(t *testing.T) {
 			require.Equal(t, tc.want, DefaultErrorToCode(tc.err))
 		})
 	}
+}
+
+type concurrentServerStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *concurrentServerStream) Context() context.Context { return s.ctx }
+func (s *concurrentServerStream) SendMsg(any) error        { return nil }
+func (s *concurrentServerStream) RecvMsg(any) error        { return nil }
+
+func TestStreamServerInterceptor_LogsStartCallOnceOnConcurrentSendAndRecv(t *testing.T) {
+	var startedCalls atomic.Int32
+	logger := LoggerFunc(func(_ context.Context, _ Level, msg string, _ ...any) {
+		if msg == "started call" {
+			startedCalls.Add(1)
+		}
+	})
+
+	// Hold each message event until both SendMsg and RecvMsg are in flight, so that
+	// they race to log the start of the call.
+	var inHandler atomic.Bool
+	var arrivals atomic.Int32
+	bothArrived := make(chan struct{})
+	fieldsFn := func(context.Context) Fields {
+		if inHandler.Load() {
+			if arrivals.Add(1) == 2 {
+				close(bothArrived)
+			}
+			select {
+			case <-bothArrived:
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		return nil
+	}
+
+	interceptor := StreamServerInterceptor(logger, WithFieldsFromContext(fieldsFn))
+	stream := &concurrentServerStream{ctx: context.Background()}
+	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Bidi", IsClientStream: true, IsServerStream: true}
+
+	err := interceptor(nil, stream, info, func(_ any, ss grpc.ServerStream) error {
+		inHandler.Store(true)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_ = ss.SendMsg(nil)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = ss.RecvMsg(nil)
+		}()
+		wg.Wait()
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, int32(1), startedCalls.Load())
 }
