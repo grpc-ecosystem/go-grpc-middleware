@@ -168,7 +168,7 @@ func reportable(logger Logger, opts *options) interceptors.CommonReportableFunc 
 
 		if !c.IsClient {
 			if peer, ok := peer.FromContext(ctx); ok {
-				fields = append(fields, "peer.address", peer.Addr.String())
+				fields = fields.AppendUnique(Fields{"peer.address", peer.Addr.String()})
 			}
 		}
 		if opts.fieldsFromCtxCallMetaFn != nil {
