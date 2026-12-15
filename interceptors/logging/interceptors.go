@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
@@ -21,7 +22,7 @@ type reporter struct {
 
 	ctx             context.Context
 	kind            string
-	startCallLogged bool
+	startCallLogged atomic.Bool
 
 	opts   *options
 	fields Fields
@@ -53,7 +54,8 @@ func (c *reporter) PostCall(err error, duration time.Duration) {
 }
 
 func (c *reporter) PostMsgSend(payload any, err error, duration time.Duration) {
-	logStartCall := !c.startCallLogged && has(c.opts.loggableEvents, StartCall)
+	// SendMsg and RecvMsg may be called concurrently on a stream, so claim the start call log atomically.
+	logStartCall := has(c.opts.loggableEvents, StartCall) && c.startCallLogged.CompareAndSwap(false, true)
 	logPayloadSend := err == nil && has(c.opts.loggableEvents, PayloadSent)
 	if !logStartCall && !logPayloadSend {
 		return
@@ -75,7 +77,6 @@ func (c *reporter) PostMsgSend(payload any, err error, duration time.Duration) {
 		fields = c.opts.fieldsFromCtxCallMetaFn(c.ctx, c.CallMeta).AppendUnique(fields)
 	}
 	if logStartCall {
-		c.startCallLogged = true
 		c.logger.Log(c.ctx, logLvl, "started call", fields.AppendUnique(c.opts.durationFieldFunc(duration))...)
 	}
 
@@ -103,7 +104,8 @@ func (c *reporter) PostMsgSend(payload any, err error, duration time.Duration) {
 }
 
 func (c *reporter) PostMsgReceive(payload any, err error, duration time.Duration) {
-	logStartCall := !c.startCallLogged && has(c.opts.loggableEvents, StartCall)
+	// SendMsg and RecvMsg may be called concurrently on a stream, so claim the start call log atomically.
+	logStartCall := has(c.opts.loggableEvents, StartCall) && c.startCallLogged.CompareAndSwap(false, true)
 	logPayloadReceived := err == nil && has(c.opts.loggableEvents, PayloadReceived)
 	if !logStartCall && !logPayloadReceived {
 		return
@@ -125,7 +127,6 @@ func (c *reporter) PostMsgReceive(payload any, err error, duration time.Duration
 		fields = c.opts.fieldsFromCtxCallMetaFn(c.ctx, c.CallMeta).AppendUnique(fields)
 	}
 	if logStartCall {
-		c.startCallLogged = true
 		c.logger.Log(c.ctx, logLvl, "started call", fields.AppendUnique(c.opts.durationFieldFunc(duration))...)
 	}
 
@@ -182,13 +183,12 @@ func reportable(logger Logger, opts *options) interceptors.CommonReportableFunc 
 		}
 		ctx = InjectFields(ctx, fields)
 		return &reporter{
-			CallMeta:        c,
-			ctx:             ctx,
-			startCallLogged: false,
-			opts:            opts,
-			fields:          fields.WithUnique(singleUseFields),
-			logger:          logger,
-			kind:            kind,
+			CallMeta: c,
+			ctx:      ctx,
+			opts:     opts,
+			fields:   fields.WithUnique(singleUseFields),
+			logger:   logger,
+			kind:     kind,
 		}, ctx
 	}
 }
