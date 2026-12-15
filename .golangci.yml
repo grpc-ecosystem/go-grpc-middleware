@@ -62,7 +62,8 @@ formatters:
 
   settings:
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
 
 issues:
   # Maximum issues count per one linter.
