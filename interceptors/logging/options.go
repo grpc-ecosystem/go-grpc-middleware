@@ -95,8 +95,13 @@ type ErrorToFields func(err error) Fields
 // This makes using custom errors with grpc middleware easier.
 type ErrorToCode func(err error) codes.Code
 
+// DefaultErrorToCode returns the gRPC code of err. Like the gRPC server, it maps context.Canceled and
+// context.DeadlineExceeded errors that are not gRPC status errors to codes.Canceled and codes.DeadlineExceeded.
 func DefaultErrorToCode(err error) codes.Code {
-	return status.Code(err)
+	if s, ok := status.FromError(err); ok {
+		return s.Code()
+	}
+	return status.FromContextError(err).Code()
 }
 
 // CodeToLevel function defines the mapping between gRPC return codes and interceptor log level.
