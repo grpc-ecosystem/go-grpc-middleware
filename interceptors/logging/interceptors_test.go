@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"runtime"
 	"sort"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -847,5 +849,58 @@ func waitUntil(interval time.Duration, stopc <-chan struct{}, f func() error) er
 			return err
 		case <-tick.C:
 		}
+	}
+}
+
+type fieldsCapturingLogger struct {
+	mu     sync.Mutex
+	fields []logging.Fields
+}
+
+func (l *fieldsCapturingLogger) Log(_ context.Context, _ logging.Level, _ string, fields ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.fields = append(l.fields, fields)
+}
+
+func TestUnaryServerInterceptor_DoesNotDuplicatePeerAddress(t *testing.T) {
+	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 4242}
+	ctx := peer.NewContext(t.Context(), &peer.Peer{Addr: addr})
+	info := &grpc.UnaryServerInfo{FullMethod: "/" + testpb.TestServiceFullName + "/Ping"}
+	handler := func(context.Context, any) (any, error) { return &testpb.PingResponse{}, nil }
+
+	for _, tc := range []struct {
+		name         string
+		ctx          context.Context
+		chain        int
+		expectedAddr string
+	}{
+		{name: "chained logging interceptors", ctx: ctx, chain: 2, expectedAddr: addr.String()},
+		{name: "peer.address already in context", ctx: logging.InjectFields(ctx, logging.Fields{"peer.address", "203.0.113.7:1234"}), chain: 1, expectedAddr: "203.0.113.7:1234"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &fieldsCapturingLogger{}
+			interceptor := logging.UnaryServerInterceptor(logger, logging.WithLogOnEvents(logging.StartCall, logging.FinishCall))
+
+			h := grpc.UnaryHandler(handler)
+			for i := 0; i < tc.chain; i++ {
+				next := h
+				h = func(ctx context.Context, req any) (any, error) { return interceptor(ctx, req, info, next) }
+			}
+			_, err := h(tc.ctx, &testpb.PingRequest{})
+			require.NoError(t, err)
+
+			require.Len(t, logger.fields, 2*tc.chain)
+			for _, fields := range logger.fields {
+				var addrs []any
+				iter := fields.Iterator()
+				for iter.Next() {
+					if k, v := iter.At(); k == "peer.address" {
+						addrs = append(addrs, v)
+					}
+				}
+				assert.Equal(t, []any{tc.expectedAddr}, addrs)
+			}
+		})
 	}
 }
