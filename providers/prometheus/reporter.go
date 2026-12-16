@@ -64,7 +64,8 @@ func (r *reporter) PostMsgSend(_ any, err error, sendDuration time.Duration) {
 		if err == nil {
 			r.incrementWithExemplar(r.clientMetrics.clientStreamMsgSent, allLabels...)
 		}
-		if r.clientMetrics.clientStreamSendHistogram != nil {
+		// Like the v1 go-grpc-prometheus, stream message histograms are only recorded for streaming RPCs.
+		if r.typ != interceptors.Unary && r.clientMetrics.clientStreamSendHistogram != nil {
 			r.observeWithExemplar(r.clientMetrics.clientStreamSendHistogram, sendDuration.Seconds(), allLabels...)
 		}
 	}
@@ -84,7 +85,7 @@ func (r *reporter) PostMsgReceive(_ any, err error, recvDuration time.Duration) 
 		if err == nil {
 			r.incrementWithExemplar(r.clientMetrics.clientStreamMsgReceived, allLabels...)
 		}
-		if r.clientMetrics.clientStreamRecvHistogram != nil {
+		if r.typ != interceptors.Unary && r.clientMetrics.clientStreamRecvHistogram != nil {
 			r.observeWithExemplar(r.clientMetrics.clientStreamRecvHistogram, recvDuration.Seconds(), allLabels...)
 		}
 	}
