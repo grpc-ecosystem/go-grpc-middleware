@@ -62,6 +62,7 @@ func TestBackoffExponentialWithJitterBoundedMaxInt64(t *testing.T) {
 		want    time.Duration
 	}{
 		{name: "below bound", scalar: time.Second, attempt: 1, want: time.Second},
+		{name: "growth", scalar: time.Second, attempt: 2, want: 2 * time.Second},
 		{name: "near maximum", scalar: time.Duration(math.MaxInt64 - 1023), attempt: 1, want: maxBound},
 		{name: "maximum", scalar: time.Duration(math.MaxInt64), attempt: 1, want: maxBound},
 		{name: "multiplication overflow", scalar: time.Duration(math.MaxInt64), attempt: 2, want: maxBound},
