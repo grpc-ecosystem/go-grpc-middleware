@@ -38,7 +38,7 @@ func (c *reporter) PostCall(err error, duration time.Duration) {
 	}
 
 	code := c.opts.codeFunc(err)
-	fields := c.fields.WithUnique(ExtractFields(c.ctx))
+	fields := ExtractFields(c.ctx).WithUnique(c.fields)
 	fields = fields.AppendUnique(Fields{"grpc.code", code.String()})
 	if err != nil {
 		fields = fields.AppendUnique(Fields{"grpc.error", fmt.Sprintf("%v", err)})
@@ -65,7 +65,7 @@ func (c *reporter) PostMsgSend(payload any, err error, duration time.Duration) {
 	}
 
 	logLvl := c.opts.levelFunc(c.opts.codeFunc(err))
-	fields := c.fields.WithUnique(ExtractFields(c.ctx))
+	fields := ExtractFields(c.ctx).WithUnique(c.fields)
 	if err != nil {
 		fields = fields.AppendUnique(Fields{"grpc.error", fmt.Sprintf("%v", err)})
 		if c.opts.errorToFieldsFunc != nil {
@@ -115,7 +115,7 @@ func (c *reporter) PostMsgReceive(payload any, err error, duration time.Duration
 	}
 
 	logLvl := c.opts.levelFunc(c.opts.codeFunc(err))
-	fields := c.fields.WithUnique(ExtractFields(c.ctx))
+	fields := ExtractFields(c.ctx).WithUnique(c.fields)
 	if err != nil {
 		fields = fields.AppendUnique(Fields{"grpc.error", fmt.Sprintf("%v", err)})
 		if c.opts.errorToFieldsFunc != nil {

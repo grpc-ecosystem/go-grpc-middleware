@@ -904,3 +904,27 @@ func TestUnaryServerInterceptor_DoesNotDuplicatePeerAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestUnaryServerInterceptor_AddFieldsOverridesExistingField(t *testing.T) {
+	ctx := logging.InjectFields(t.Context(), logging.Fields{"user", "anonymous"})
+	info := &grpc.UnaryServerInfo{FullMethod: "/" + testpb.TestServiceFullName + "/Ping"}
+	handler := func(ctx context.Context, _ any) (any, error) {
+		logging.AddFields(ctx, logging.Fields{"user", "bob"})
+		return &testpb.PingResponse{}, nil
+	}
+
+	logger := &fieldsCapturingLogger{}
+	interceptor := logging.UnaryServerInterceptor(logger, logging.WithLogOnEvents(logging.FinishCall))
+	_, err := interceptor(ctx, &testpb.PingRequest{}, info, handler)
+	require.NoError(t, err)
+
+	require.Len(t, logger.fields, 1)
+	var users []any
+	iter := logger.fields[0].Iterator()
+	for iter.Next() {
+		if k, v := iter.At(); k == "user" {
+			users = append(users, v)
+		}
+	}
+	assert.Equal(t, []any{"bob"}, users)
+}
