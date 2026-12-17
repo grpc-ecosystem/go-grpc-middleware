@@ -84,6 +84,8 @@ func WithHistogramOpts(opts *prometheus.HistogramOpts) HistogramOption {
 		o.NativeHistogramMaxBucketNumber = opts.NativeHistogramMaxBucketNumber
 		o.NativeHistogramMinResetDuration = opts.NativeHistogramMinResetDuration
 		o.NativeHistogramMaxZeroThreshold = opts.NativeHistogramMaxZeroThreshold
+		o.NativeHistogramMaxExemplars = opts.NativeHistogramMaxExemplars
+		o.NativeHistogramExemplarTTL = opts.NativeHistogramExemplarTTL
 	}
 }
 
