@@ -93,13 +93,6 @@ func BackoffExponentialWithJitterBounded(scalar time.Duration, jitterFrac float6
 		if scalar != 0 && dur/scalar != time.Duration(exp) {
 			return maxBound
 		}
-		// Apply random jitter between -jitterFrac and +jitterFrac
-		jitter := 1 + jitterFrac*(rand.Float64()*2-1)
-		jitteredDuration := time.Duration(float64(dur) * jitter)
-		// Check for overflow in jitter multiplication
-		if float64(dur)*jitter > float64(math.MaxInt64) {
-			return maxBound
-		}
-		return min(jitteredDuration, maxBound)
+		return min(jitterUp(dur, jitterFrac), maxBound)
 	}
 }

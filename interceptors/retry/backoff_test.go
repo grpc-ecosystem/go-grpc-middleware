@@ -53,6 +53,30 @@ func TestBackoffExponentialWithJitterBounded(t *testing.T) {
 	}
 }
 
+func TestBackoffExponentialWithJitterBoundedMaxInt64(t *testing.T) {
+	const maxBound = 5 * time.Second
+	for _, tc := range []struct {
+		name    string
+		scalar  time.Duration
+		attempt uint
+		want    time.Duration
+	}{
+		{name: "below bound", scalar: time.Second, attempt: 1, want: time.Second},
+		{name: "growth", scalar: time.Second, attempt: 2, want: 2 * time.Second},
+		{name: "near maximum", scalar: time.Duration(math.MaxInt64 - 1023), attempt: 1, want: maxBound},
+		{name: "maximum", scalar: time.Duration(math.MaxInt64), attempt: 1, want: maxBound},
+		{name: "multiplication overflow", scalar: time.Duration(math.MaxInt64), attempt: 2, want: maxBound},
+		{name: "zero scalar", scalar: 0, attempt: 2, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backoff := BackoffExponentialWithJitterBounded(tc.scalar, 0, maxBound)
+			if got := backoff(context.Background(), tc.attempt); got != tc.want {
+				t.Fatalf("backoff(%d) = %v; want %v", tc.attempt, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBackoffExponentialWithJitterZeroScalar(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
