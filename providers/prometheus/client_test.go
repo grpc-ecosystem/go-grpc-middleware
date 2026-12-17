@@ -203,3 +203,19 @@ func (s *ClientInterceptorTestSuite) TestWithNamespace() {
 	requireNamespaceName(s.T(), "namespace1", clientMetrics.clientStartedCounter.WithLabelValues("unary", testpb.TestServiceFullName, "dummy"))
 	requireHistNamespaceName(s.T(), "namespace1", clientMetrics.clientHandledHistogram.WithLabelValues("unary", testpb.TestServiceFullName, "dummy"))
 }
+
+func TestClientStreamHistogramsIgnoreUnaryCalls(t *testing.T) {
+	metrics := NewClientMetrics(WithClientStreamSendHistogram(), WithClientStreamRecvHistogram())
+	const service, method = "test.Service", "Unary"
+
+	err := metrics.UnaryClientInterceptor()(t.Context(), "/test.Service/Unary", &struct{}{}, &struct{}{}, nil,
+		func(context.Context, string, any, any, *grpc.ClientConn, ...grpc.CallOption) error {
+			return nil
+		})
+	require.NoError(t, err)
+
+	requireValue(t, 1, metrics.clientStreamMsgSent.WithLabelValues("unary", service, method))
+	requireValue(t, 1, metrics.clientStreamMsgReceived.WithLabelValues("unary", service, method))
+	requireValueHistCount(t, 0, metrics.clientStreamSendHistogram.WithLabelValues("unary", service, method))
+	requireValueHistCount(t, 0, metrics.clientStreamRecvHistogram.WithLabelValues("unary", service, method))
+}
