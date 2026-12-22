@@ -5,6 +5,7 @@ package prometheus
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
@@ -113,8 +114,8 @@ func (rep *reportable) reporter(ctx context.Context, sm *ServerMetrics, cm *Clie
 		clientMetrics: cm,
 		serverMetrics: sm,
 		typ:           meta.Typ,
-		service:       meta.Service,
-		method:        meta.Method,
+		service:       validLabelValue(meta.Service),
+		method:        validLabelValue(meta.Method),
 		kind:          kind,
 	}
 	if c.exemplarFn != nil {
@@ -136,7 +137,7 @@ func (rep *reportable) reporter(ctx context.Context, sm *ServerMetrics, cm *Clie
 		// Extract context label values in the order defined by the metrics.
 		// Labels missing from the context keep the empty string value.
 		for i, labelName := range contextLabelNames {
-			r.contextLabels[i] = contextLabelMap[labelName]
+			r.contextLabels[i] = validLabelValue(contextLabelMap[labelName])
 		}
 	}
 
@@ -151,6 +152,13 @@ func (rep *reportable) reporter(ctx context.Context, sm *ServerMetrics, cm *Clie
 		r.incrementWithExemplar(r.serverMetrics.serverStartedCounter, allLabels...)
 	}
 	return r, ctx
+}
+
+// validLabelValue replaces invalid UTF-8 in a label value, because WithLabelValues panics on it.
+// The method name reaches the interceptor exactly as the client sent it when the server has a
+// grpc.UnknownServiceHandler, and context labels are often filled from request metadata.
+func validLabelValue(v string) string {
+	return strings.ToValidUTF8(v, "\uFFFD")
 }
 
 func (r *reporter) incrementWithExemplar(c *prometheus.CounterVec, lvals ...string) {

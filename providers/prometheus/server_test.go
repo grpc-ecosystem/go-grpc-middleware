@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -440,4 +442,32 @@ func requireValueWithRetryHistCount(ctx context.Context, t *testing.T, expect in
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// A server with an UnknownServiceHandler, such as a gRPC proxy, runs the stream interceptors with
+// the method name exactly as the client sent it.
+func TestServerInvalidUTF8MethodName(t *testing.T) {
+	serverMetrics := NewServerMetrics(WithServerHandlingTimeHistogram())
+	server := grpc.NewServer(
+		grpc.StreamInterceptor(serverMetrics.StreamServerInterceptor()),
+		grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error {
+			return status.Error(codes.Unimplemented, "no route")
+		}),
+	)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = conn.Invoke(ctx, "/my.Service\xff/Method\xff", &testpb.PingRequest{}, &testpb.PingResponse{})
+	require.Equal(t, codes.Unimplemented, status.Code(err))
+
+	requireValue(t, 1, serverMetrics.serverStartedCounter.WithLabelValues("bidi_stream", "my.Service\uFFFD", "Method\uFFFD"))
+	requireValue(t, 1, serverMetrics.serverHandledCounter.WithLabelValues("bidi_stream", "my.Service\uFFFD", "Method\uFFFD", "Unimplemented"))
 }
