@@ -102,7 +102,9 @@ func (f *Fields) Delete(key string) {
 		if k != key {
 			continue
 		}
-		*f = append((*f)[:i.i], (*f)[i.i+2:]...)
+		// Last key might not have a value if number of elements is uneven.
+		end := min(i.i+2, len(*f))
+		*f = append((*f)[:i.i], (*f)[end:]...)
 		return
 	}
 }

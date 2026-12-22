@@ -56,6 +56,14 @@ func TestFieldsDelete(t *testing.T) {
 	require.Equal(t, Fields{}, f)
 	f.Delete("c")
 	require.Equal(t, Fields{}, f)
+
+	// Uneven number of elements: last key has no value.
+	f = Fields{"a", "1", "b"}
+	f.Delete("b")
+	require.Equal(t, Fields{"a", "1"}, f)
+	f = Fields{"a"}
+	f.Delete("a")
+	require.Equal(t, Fields{}, f)
 }
 
 func TestAddFields(t *testing.T) {
