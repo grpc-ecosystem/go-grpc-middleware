@@ -9,9 +9,19 @@ The gRPC logging middleware populates request-scoped data to `logging.Fields` th
 
 Once the gRPC logging middleware has added the gRPC specific Fields to the ctx they will then be written with the log lines.
 
-All logging middleware will emit a final log statement. It is based on the error returned by the handler function,
-the gRPC status code, an error (if any) and it emits at a level controlled via `WithLevels`. You can control this behavior
-using `WithDecider`.
+By default, logging middleware emits start and finish records. The finish record includes the gRPC status code
+and any error returned by the handler, with a log level controlled by [WithLevels]. Use [WithLogOnEvents]
+to choose which events emit records.
+
+# Migrating from WithDecider
+
+The v2 selector interceptor (see [selector]) chooses an interceptor based on the service or method before a call
+runs, when the resulting error is not yet available. To log only unsuccessful calls, configure
+[WithLogOnEvents] with [FinishCall] and wrap your logger with [LoggerFunc] to skip records whose
+"grpc.code" field is "OK". This also keeps errors with a default log level of Info, such as InvalidArgument.
+See the LoggerFunc errors-only example below.
+
+[selector]: https://pkg.go.dev/github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector
 
 # Fields discovered by a handler
 
