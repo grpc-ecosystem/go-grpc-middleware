@@ -21,8 +21,6 @@ runs, when the resulting error is not yet available. To log only unsuccessful ca
 "grpc.code" field is "OK". This also keeps errors with a default log level of Info, such as InvalidArgument.
 See the LoggerFunc errors-only example below.
 
-[selector]: https://pkg.go.dev/github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector
-
 # Fields discovered by a handler
 
 To include a field discovered by an RPC handler in the interceptor's finish-call log, call [AddFields] on the handler's original context before returning, with [FinishCall] logging enabled:
@@ -60,5 +58,7 @@ Implementations:
 * providers/slog
 * providers/zap
 * providers/zerolog
+
+[selector]: https://pkg.go.dev/github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector
 */
 package logging
