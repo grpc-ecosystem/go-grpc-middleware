@@ -4,6 +4,7 @@
 package backoffutils_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -45,4 +46,16 @@ func TestJitterUp(t *testing.T) {
 
 	assert.NotEqual(t, 0, highCount, "at least one sample should reach to >%s", high)
 	assert.NotEqual(t, 0, lowCount, "at least one sample should to <%s", low)
+}
+
+func TestJitterUpNearMaxInt64(t *testing.T) {
+	// A duration close to MaxInt64 multiplied by a jitter factor above 1 does
+	// not fit in an int64. The result must saturate at MaxInt64 instead of
+	// wrapping to a negative duration. The jitter is random, so sample often.
+	for _, duration := range []time.Duration{time.Duration(math.MaxInt64), time.Duration(math.MaxInt64 - 1023)} {
+		for i := 0; i < 1000; i++ {
+			out := backoffutils.JitterUp(duration, 0.10)
+			assert.GreaterOrEqual(t, out, time.Duration(0), "JitterUp(%d, 0.10) = %d", duration, out)
+		}
+	}
 }
