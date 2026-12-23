@@ -519,3 +519,23 @@ func TestContextLabelsWithoutLabelsFromContext(t *testing.T) {
 		assert.InDelta(t, 1.0, testutil.ToFloat64(handled), 0)
 	})
 }
+
+func TestServerContextLabelsInvalidUTF8(t *testing.T) {
+	serverMetrics := NewServerMetrics(WithContextLabels("tenant_id"))
+	rep := &reportable{
+		serverMetrics: serverMetrics,
+		opts: []Option{WithLabelsFromContext(func(context.Context) prometheus.Labels {
+			return prometheus.Labels{"tenant_id": "tenant\xff"}
+		})},
+	}
+
+	reporter, _ := rep.ServerReporter(context.Background(), interceptors.CallMeta{
+		Typ:     interceptors.Unary,
+		Service: "testpb.PingService",
+		Method:  "Ping",
+	})
+	reporter.PostCall(nil, time.Millisecond)
+
+	requireValue(t, 1, serverMetrics.serverHandledCounter.WithLabelValues(
+		string(interceptors.Unary), "testpb.PingService", "Ping", codes.OK.String(), "tenant\uFFFD"))
+}
