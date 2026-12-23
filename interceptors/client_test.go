@@ -258,10 +258,13 @@ func (s *ClientInterceptorTestSuite) TestListReporting() {
 	}
 	s.Require().Equal(testpb.ListResponseCount, count, "Number of received msg on the wire must match")
 
+	// Reading past EOF is another receive attempt, not another completed RPC.
+	_, err = ss.Recv()
+	s.Require().ErrorIs(err, io.EOF)
 	s.mock.Equal(s.T(), []*mockReport{{
 		CallMeta:        CallMeta{Typ: ServerStream, Service: testpb.TestServiceFullName, Method: "PingList"},
 		postCalls:       []error{nil},
-		postMsgReceives: append(make([]error, testpb.ListResponseCount), io.EOF),
+		postMsgReceives: append(make([]error, testpb.ListResponseCount), io.EOF, io.EOF),
 		postMsgSends:    []error{nil},
 	}})
 	s.mock.reports = s.mock.reports[:0] // Reset.
@@ -283,10 +286,36 @@ func (s *ClientInterceptorTestSuite) TestListReporting() {
 
 	s.mock.Equal(s.T(), []*mockReport{{
 		CallMeta:        CallMeta{Typ: ServerStream, Service: testpb.TestServiceFullName, Method: "PingList"},
-		postCalls:       []error{status.Error(codes.FailedPrecondition, "foobar"), status.Error(codes.FailedPrecondition, "foobar")},
+		postCalls:       []error{status.Error(codes.FailedPrecondition, "foobar")},
 		postMsgReceives: []error{status.Error(codes.FailedPrecondition, "foobar"), status.Error(codes.FailedPrecondition, "foobar")},
 		postMsgSends:    []error{nil},
 	}})
+}
+
+type closeSendErrorStream struct {
+	grpc.ClientStream
+	err error
+}
+
+func (s closeSendErrorStream) CloseSend() error  { return s.err }
+func (s closeSendErrorStream) RecvMsg(any) error { return io.EOF }
+
+func TestClientStreamCloseSendError(t *testing.T) {
+	// A wrapped stream may fail CloseSend before the caller tries to receive.
+	closeErr := status.Error(codes.Unavailable, "stream closed")
+	streamer := func(context.Context, *grpc.StreamDesc, *grpc.ClientConn, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+		return closeSendErrorStream{err: closeErr}, nil
+	}
+	desc := &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}
+	reporter := &mockReportable{}
+	stream, err := StreamClientInterceptor(reporter)(t.Context(), desc, nil, "/test.Service/Stream", streamer)
+	require.NoError(t, err)
+	require.ErrorIs(t, stream.CloseSend(), closeErr)
+	require.Equal(t, []error{closeErr}, reporter.curr.postCalls)
+
+	require.ErrorIs(t, stream.RecvMsg(nil), io.EOF)
+	require.Equal(t, []error{closeErr}, reporter.curr.postCalls)
+	require.Equal(t, []error{io.EOF}, reporter.curr.postMsgReceives)
 }
 
 func (s *ClientInterceptorTestSuite) TestBiStreamingReporting() {
