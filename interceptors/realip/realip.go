@@ -52,14 +52,10 @@ func ipInNets(ip netip.Addr, nets []netip.Prefix) bool {
 	return false
 }
 
+// getHeader returns all values of a header as one comma separated list, so that
+// a header repeated by a proxy reads the same as one the proxy appended to.
 func getHeader(ctx context.Context, key string) string {
-	vals := metadata.ValueFromIncomingContext(ctx, key)
-
-	if len(vals) == 0 {
-		return ""
-	}
-
-	return vals[0]
+	return strings.Join(metadata.ValueFromIncomingContext(ctx, key), ",")
 }
 
 func ipFromXForwardedFoR(trustedProxies []netip.Prefix, ips []string, idx int) netip.Addr {

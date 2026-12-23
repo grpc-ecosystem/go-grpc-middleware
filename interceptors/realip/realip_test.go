@@ -553,3 +553,25 @@ func TestInterceptor(t *testing.T) {
 		})
 	})
 }
+
+func TestInterceptorRepeatedHeader(t *testing.T) {
+	// A proxy may add its own header line instead of extending the one the
+	// client sent, so the values it appended come last.
+	for _, header := range []string{XForwardedFor, XRealIp} {
+		t.Run(header, func(t *testing.T) {
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+				header, localhost.String(),
+				header, publicIP.String(),
+			))
+			ctx = peer.NewContext(ctx, localhostPeer())
+
+			interceptor := UnaryServerInterceptor(localnet, []string{header})
+			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{}, func(ctx context.Context, _ any) (any, error) {
+				ip, _ := FromContext(ctx)
+				assert.Equal(t, publicIP, ip)
+				return nil, nil
+			})
+			assert.NoError(t, err)
+		})
+	}
+}
