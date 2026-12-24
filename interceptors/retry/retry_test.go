@@ -290,11 +290,15 @@ func (s *RetrySuite) TestServerStream_CallFailsOnDeadlineExceeded() {
 func (s *RetrySuite) TestServerStream_CallRetrySucceeds() {
 	restarted := s.RestartServer(retryTimeout)
 
-	_, err := s.Client.PingList(s.SimpleCtx(), testpb.GoodPingList,
+	stream, err := s.Client.PingList(s.SimpleCtx(), testpb.GoodPingList,
 		WithMax(40),
 	)
 
-	s.Assert().NoError(err, "establishing the connection should succeed")
+	s.Require().NoError(err, "establishing the connection should succeed")
+	// Drain the stream so the server-side handler completes before this test
+	// returns; otherwise its maybeFailRequest call can race with a subsequent
+	// test's resetFailingConfiguration and desync reqCounter.
+	s.assertPingListWasCorrect(stream)
 	<-restarted
 }
 
@@ -449,7 +453,7 @@ func (s *failingClientStream) Header() (metadata.MD, error) {
 }
 
 func (s *failingClientStream) Trailer() metadata.MD {
-	return nil
+	return nil, nil
 }
 
 func (s *failingClientStream) CloseSend() error {
@@ -561,7 +565,7 @@ func TestStreamClientInterceptorAttemptMetadata(t *testing.T) {
 	require.NoError(t, err)
 
 	err = clientStream.RecvMsg(nil)
-	require.ErrorIs(t, err, recvMsgErr)
+	require.ErrorIs(t, err, recvErr)
 
 	require.Equal(t, retryCount, attempt)
 }
