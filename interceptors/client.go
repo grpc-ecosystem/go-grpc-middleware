@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -50,6 +51,7 @@ type monitoredClientStream struct {
 	startTime       time.Time
 	hasServerStream bool
 	reporter        Reporter
+	finishOnce      sync.Once
 }
 
 func (s *monitoredClientStream) SendMsg(m any) error {
@@ -59,22 +61,31 @@ func (s *monitoredClientStream) SendMsg(m any) error {
 	return err
 }
 
+// CloseSend and RecvMsg can run concurrently, and repeated receives can
+// return the same terminal error. Only report the first completion.
+func (s *monitoredClientStream) finish(err error) {
+	s.finishOnce.Do(func() {
+		s.reporter.PostCall(err, time.Since(s.startTime))
+	})
+}
+
+func (s *monitoredClientStream) CloseSend() error {
+	err := s.ClientStream.CloseSend()
+	if err != nil {
+		s.finish(err)
+	}
+	return err
+}
+
 func (s *monitoredClientStream) RecvMsg(m any) error {
 	start := time.Now()
 	err := s.ClientStream.RecvMsg(m)
 	s.reporter.PostMsgReceive(m, err, time.Since(start))
 
-	if s.hasServerStream {
-		if err == nil {
-			return nil
-		}
-		var postErr error
-		if !errors.Is(err, io.EOF) {
-			postErr = err
-		}
-		s.reporter.PostCall(postErr, time.Since(s.startTime))
-	} else {
-		s.reporter.PostCall(err, time.Since(s.startTime))
+	if s.hasServerStream && errors.Is(err, io.EOF) {
+		s.finish(nil)
+	} else if err != nil || !s.hasServerStream {
+		s.finish(err)
 	}
 	return err
 }
