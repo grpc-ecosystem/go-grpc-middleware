@@ -453,7 +453,7 @@ func (s *failingClientStream) Header() (metadata.MD, error) {
 }
 
 func (s *failingClientStream) Trailer() metadata.MD {
-	return nil, nil
+	return nil
 }
 
 func (s *failingClientStream) CloseSend() error {
@@ -565,7 +565,7 @@ func TestStreamClientInterceptorAttemptMetadata(t *testing.T) {
 	require.NoError(t, err)
 
 	err = clientStream.RecvMsg(nil)
-	require.ErrorIs(t, err, recvErr)
+	require.ErrorIs(t, err, recvMsgErr)
 
 	require.Equal(t, retryCount, attempt)
 }
