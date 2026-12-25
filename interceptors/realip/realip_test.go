@@ -575,3 +575,35 @@ func TestInterceptorRepeatedHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestInterceptorTrustedProxies(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		header       string
+		value        string
+		proxiesCount uint
+	}{
+		{name: "lowercase header name with proxy list", header: "x-forwarded-for", value: "8.8.8.8, 192.168.0.1"},
+		{name: "lowercase header name with proxy count", header: "x-forwarded-for", value: "8.8.8.8, 1.1.1.1", proxiesCount: 1},
+		{name: "IPv4-mapped IPv6 proxy", header: XForwardedFor, value: "8.8.8.8, ::ffff:192.168.0.1"},
+		{name: "IPv4-mapped IPv6 proxy in an IPv6 network", header: XForwardedFor, value: "8.8.8.8, ::ffff:1.1.1.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &testCase{
+				trustedPeers:   localnet,
+				trustedProxies: append([]netip.Prefix{netip.MustParsePrefix("::ffff:1.1.1.0/120")}, privatenet...),
+				proxiesCount:   tc.proxiesCount,
+				headerKeys:     []string{tc.header},
+				inputHeaders:   map[string]string{XForwardedFor: tc.value},
+				peer:           localhostPeer(),
+				expectedIP:     publicIP,
+			}
+			t.Run("unary", func(t *testing.T) {
+				testUnaryServerInterceptor(t, c)
+			})
+			t.Run("stream", func(t *testing.T) {
+				testStreamServerInterceptor(t, c)
+			})
+		})
+	}
+}
