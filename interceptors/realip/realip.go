@@ -44,8 +44,10 @@ func remotePeer(ctx context.Context) net.Addr {
 }
 
 func ipInNets(ip netip.Addr, nets []netip.Prefix) bool {
+	// An IPv4 prefix doesn't contain IPv4-mapped IPv6 addresses, so look for the IPv4 address too.
+	unmapped := ip.Unmap()
 	for _, n := range nets {
-		if n.Contains(ip) {
+		if n.Contains(ip) || n.Contains(unmapped) {
 			return true
 		}
 	}
@@ -76,7 +78,7 @@ func ipFromHeaders(ctx context.Context, headers []string, trustedProxies []netip
 	for _, header := range headers {
 		a := strings.Split(getHeader(ctx, header), ",")
 		idx := len(a) - 1
-		if header == XForwardedFor {
+		if strings.EqualFold(header, XForwardedFor) {
 			idx -= int(trustedProxyCnt)
 			if idx < 0 {
 				continue
