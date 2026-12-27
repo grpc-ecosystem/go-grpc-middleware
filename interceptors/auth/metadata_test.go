@@ -72,3 +72,37 @@ func TestAuthFromMD(t *testing.T) {
 		assert.Equal(t, run.value, out, run.msg)
 	}
 }
+
+func TestAuthFromMDEmptyToken(t *testing.T) {
+	for _, run := range []struct {
+		md      grpcMetadata.MD
+		value   string
+		errCode codes.Code
+		msg     string
+	}{
+		{
+			md:      grpcMetadata.Pairs("authorization", "Bearer "),
+			errCode: codes.Unauthenticated,
+			msg:     "bearer token must not be empty after the separating space",
+		},
+		{
+			md:      grpcMetadata.Pairs("authorization", "Bearer    "),
+			errCode: codes.Unauthenticated,
+			msg:     "bearer token must not consist of spaces only",
+		},
+		{
+			md:    grpcMetadata.Pairs("authorization", "Bearer  some_token"),
+			value: "some_token",
+			msg:   "extra separating spaces must not become part of the token",
+		},
+	} {
+		ctx := metadata.MD(run.md).ToIncoming(context.TODO())
+		out, err := AuthFromMD(ctx, "bearer")
+		if run.errCode != codes.OK {
+			assert.Equal(t, run.errCode, status.Code(err), run.msg)
+		} else {
+			require.NoError(t, err, run.msg)
+		}
+		assert.Equal(t, run.value, out, run.msg)
+	}
+}

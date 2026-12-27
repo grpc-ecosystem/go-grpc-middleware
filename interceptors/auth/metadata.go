@@ -33,5 +33,11 @@ func AuthFromMD(ctx context.Context, expectedScheme string) (string, error) {
 	if !strings.EqualFold(scheme, expectedScheme) {
 		return "", status.Error(codes.Unauthenticated, "Request unauthenticated with "+expectedScheme)
 	}
+	// The scheme and token may be separated by more than one space, but
+	// the token itself must not be empty (e.g. "Bearer " or "Bearer   ").
+	token = strings.TrimLeft(token, " ")
+	if token == "" {
+		return "", status.Error(codes.Unauthenticated, "Bad authorization string")
+	}
 	return token, nil
 }
