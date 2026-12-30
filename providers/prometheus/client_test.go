@@ -117,7 +117,7 @@ func TestClientStreamMessageCountersOnlyCountSuccessfulCalls(t *testing.T) {
 		sendErrors  []error
 		handledCode string
 	}{
-		{name: "EOF receive and canceled send", recvErrors: []error{nil, nil, io.EOF}, sendErrors: []error{nil, nil, context.Canceled}, handledCode: codes.OK.String()},
+		{name: "EOF receive and send", recvErrors: []error{nil, nil, io.EOF}, sendErrors: []error{nil, nil, io.EOF}, handledCode: codes.OK.String()},
 		{name: "invalid argument receive and send", recvErrors: []error{nil, nil, invalidArgRecvErr}, sendErrors: []error{nil, nil, invalidArgErr}, handledCode: codes.InvalidArgument.String()},
 		{name: "canceled receive and send", recvErrors: []error{nil, nil, context.Canceled}, sendErrors: []error{nil, nil, context.Canceled}, handledCode: codes.Canceled.String()},
 	}

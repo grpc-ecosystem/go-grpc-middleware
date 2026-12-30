@@ -46,6 +46,9 @@ func (f CommonReportableFunc) ServerReporter(ctx context.Context, c CallMeta) (R
 }
 
 type Reporter interface {
+	// PostCall is called once, when the call completes. For a client stream that is canceled while no receive is pending,
+	// it is called from another goroutine, possibly at the same time as PostMsgSend. The caller can still receive
+	// messages that had already arrived, so PostMsgReceive may follow.
 	PostCall(err error, rpcDuration time.Duration)
 	PostMsgSend(reqProto any, err error, sendDuration time.Duration)
 	PostMsgReceive(replyProto any, err error, recvDuration time.Duration)

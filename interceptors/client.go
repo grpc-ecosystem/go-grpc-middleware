@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/status"
 )
 
 // UnaryClientInterceptor is a gRPC client-side interceptor that provides reporting for Unary RPCs.
@@ -40,7 +41,9 @@ func StreamClientInterceptor(reportable ClientReportable) grpc.StreamClientInter
 			reporter.PostCall(err, time.Since(r.startTime))
 			return nil, err
 		}
-		return &monitoredClientStream{ClientStream: clientStream, startTime: r.startTime, hasServerStream: desc.ServerStreams, reporter: reporter}, nil
+		s := &monitoredClientStream{ClientStream: clientStream, startTime: r.startTime, hasServerStream: desc.ServerStreams, reporter: reporter}
+		s.stopCancelWatch = context.AfterFunc(newCtx, func() { s.reportCanceled(newCtx.Err()) })
+		return s, nil
 	}
 }
 
@@ -52,18 +55,43 @@ type monitoredClientStream struct {
 	hasServerStream bool
 	reporter        Reporter
 	finishOnce      sync.Once
+
+	stopCancelWatch func() bool
+	recvMu          sync.Mutex // held during RecvMsg
+}
+
+// reportCanceled reports the completion of a stream that the caller ended by canceling its context. After that the
+// caller doesn't have to receive again.
+func (s *monitoredClientStream) reportCanceled(ctxErr error) {
+	// After the deadline the caller can still receive the messages and the status that have already arrived.
+	if !errors.Is(ctxErr, context.Canceled) {
+		return
+	}
+	// The status from a pending RecvMsg takes precedence.
+	s.recvMu.Lock()
+	defer s.recvMu.Unlock()
+	s.reportOnce(status.FromContextError(ctxErr).Err())
 }
 
 func (s *monitoredClientStream) SendMsg(m any) error {
 	start := time.Now()
 	err := s.ClientStream.SendMsg(m)
 	s.reporter.PostMsgSend(m, err, time.Since(start))
+	// On io.EOF the status comes from RecvMsg. Any other error ends the stream.
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.finish(err)
+	}
 	return err
 }
 
-// CloseSend and RecvMsg can run concurrently, and repeated receives can
-// return the same terminal error. Only report the first completion.
 func (s *monitoredClientStream) finish(err error) {
+	s.stopCancelWatch()
+	s.reportOnce(err)
+}
+
+// Canceling the context, SendMsg, CloseSend and RecvMsg can run concurrently, and repeated receives can
+// return the same terminal error. Only report the first completion.
+func (s *monitoredClientStream) reportOnce(err error) {
 	s.finishOnce.Do(func() {
 		s.reporter.PostCall(err, time.Since(s.startTime))
 	})
@@ -78,6 +106,9 @@ func (s *monitoredClientStream) CloseSend() error {
 }
 
 func (s *monitoredClientStream) RecvMsg(m any) error {
+	s.recvMu.Lock()
+	defer s.recvMu.Unlock()
+
 	start := time.Now()
 	err := s.ClientStream.RecvMsg(m)
 	s.reporter.PostMsgReceive(m, err, time.Since(start))
