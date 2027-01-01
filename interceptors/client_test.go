@@ -94,34 +94,48 @@ func (m *mockReportable) requireOneReportWithRetry(ctx context.Context, t *testi
 	m.Equal(t, []*mockReport{expected})
 }
 
-func (m *mockReportable) PostCall(err error, _ time.Duration) {
+// completions returns the errors PostCall got for the current call so far.
+func (m *mockReportable) completions() []error {
 	m.m.Lock()
 	defer m.m.Unlock()
-	m.curr.postCalls = append(m.curr.postCalls, err)
+	return append([]error(nil), m.curr.postCalls...)
 }
 
-func (m *mockReportable) PostMsgSend(_ any, err error, _ time.Duration) {
-	m.m.Lock()
-	defer m.m.Unlock()
-	m.curr.postMsgSends = append(m.curr.postMsgSends, err)
+// mockReporter reports a single call. A canceled stream reports its completion in the background, possibly when the next
+// call has already started, so it must not rely on mockReportable.curr.
+type mockReporter struct {
+	*mockReportable
+	report *mockReport
 }
 
-func (m *mockReportable) PostMsgReceive(_ any, err error, _ time.Duration) {
+func (m mockReporter) PostCall(err error, _ time.Duration) {
 	m.m.Lock()
 	defer m.m.Unlock()
-	m.curr.postMsgReceives = append(m.curr.postMsgReceives, err)
+	m.report.postCalls = append(m.report.postCalls, err)
+}
+
+func (m mockReporter) PostMsgSend(_ any, err error, _ time.Duration) {
+	m.m.Lock()
+	defer m.m.Unlock()
+	m.report.postMsgSends = append(m.report.postMsgSends, err)
+}
+
+func (m mockReporter) PostMsgReceive(_ any, err error, _ time.Duration) {
+	m.m.Lock()
+	defer m.m.Unlock()
+	m.report.postMsgReceives = append(m.report.postMsgReceives, err)
 }
 
 func (m *mockReportable) ClientReporter(ctx context.Context, c CallMeta) (Reporter, context.Context) {
 	m.curr = &mockReport{CallMeta: c}
 	m.reports = append(m.reports, m.curr)
-	return m, ctx
+	return mockReporter{mockReportable: m, report: m.curr}, ctx
 }
 
 func (m *mockReportable) ServerReporter(ctx context.Context, c CallMeta) (Reporter, context.Context) {
 	m.curr = &mockReport{CallMeta: c}
 	m.reports = append(m.reports, m.curr)
-	return m, ctx
+	return mockReporter{mockReportable: m, report: m.curr}, ctx
 }
 
 func TestClientInterceptorSuite(t *testing.T) {
@@ -292,6 +306,55 @@ func (s *ClientInterceptorTestSuite) TestListReporting() {
 	}})
 }
 
+func (s *ClientInterceptorTestSuite) TestCanceledListReporting() {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	ss, err := s.testClient.PingList(ctx, &testpb.PingListRequest{})
+	s.Require().NoError(err)
+	_, err = ss.Recv()
+	s.Require().NoError(err)
+
+	// Canceling the context is a valid way to end a stream, no further receive is needed.
+	cancel()
+	s.Require().Eventually(func() bool { return len(s.mock.completions()) == 1 }, time.Second, time.Millisecond)
+	s.mock.Equal(s.T(), []*mockReport{{
+		CallMeta:        CallMeta{Typ: ServerStream, Service: testpb.TestServiceFullName, Method: "PingList"},
+		postCalls:       []error{status.Error(codes.Canceled, "context canceled")},
+		postMsgReceives: []error{nil},
+		postMsgSends:    []error{nil},
+	}})
+}
+
+func (s *ClientInterceptorTestSuite) TestExpiredListReporting() {
+	ctx, cancel := context.WithTimeout(s.ctx, 500*time.Millisecond)
+	defer cancel()
+	ss, err := s.testClient.PingList(ctx, &testpb.PingListRequest{})
+	s.Require().NoError(err)
+
+	// A slow caller still gets the messages and the status that arrived before the deadline.
+	<-ctx.Done()
+	time.Sleep(20 * time.Millisecond) // Give a wrong report the time to arrive.
+	for err == nil {
+		_, err = ss.Recv()
+	}
+	s.Require().ErrorIs(err, io.EOF)
+	s.Require().Equal([]error{nil}, s.mock.completions())
+}
+
+func (s *ClientInterceptorTestSuite) TestSendErrorReporting() {
+	ss, err := s.testClient.PingStream(s.ctx, grpc.MaxCallSendMsgSize(1))
+	s.Require().NoError(err)
+
+	// The client rejects the message and ends the stream, so the caller already has the status.
+	err = ss.Send(&testpb.PingStreamRequest{Value: "too large"})
+	s.Require().Equal(codes.ResourceExhausted, status.Code(err))
+	s.mock.Equal(s.T(), []*mockReport{{
+		CallMeta:     CallMeta{Typ: BidiStream, Service: testpb.TestServiceFullName, Method: "PingStream"},
+		postCalls:    []error{err},
+		postMsgSends: []error{err},
+	}})
+}
+
 type closeSendErrorStream struct {
 	grpc.ClientStream
 	err error
@@ -316,6 +379,72 @@ func TestClientStreamCloseSendError(t *testing.T) {
 	require.ErrorIs(t, stream.RecvMsg(nil), io.EOF)
 	require.Equal(t, []error{closeErr}, reporter.curr.postCalls)
 	require.Equal(t, []error{io.EOF}, reporter.curr.postMsgReceives)
+}
+
+type recvStream struct {
+	grpc.ClientStream
+	recv func() error
+}
+
+func (s recvStream) SendMsg(any) error { return io.EOF }
+func (s recvStream) RecvMsg(any) error { return s.recv() }
+
+func TestClientStreamCompletionReportedOnce(t *testing.T) {
+	newStream := func(t *testing.T, recv func() error) (grpc.ClientStream, *mockReportable, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		reporter := &mockReportable{}
+		desc := &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}
+		streamer := func(context.Context, *grpc.StreamDesc, *grpc.ClientConn, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+			return recvStream{recv: recv}, nil
+		}
+		stream, err := StreamClientInterceptor(reporter)(ctx, desc, nil, "/test.Service/Stream", streamer)
+		require.NoError(t, err)
+		return stream, reporter, cancel
+	}
+
+	t.Run("cancel after EOF", func(t *testing.T) {
+		stream, reporter, cancel := newStream(t, func() error { return io.EOF })
+		require.ErrorIs(t, stream.RecvMsg(nil), io.EOF)
+		cancel()
+		time.Sleep(20 * time.Millisecond) // Give a wrong second report the time to arrive.
+		require.Equal(t, []error{nil}, reporter.completions())
+	})
+	t.Run("receive after cancel", func(t *testing.T) {
+		canceled := status.Error(codes.Canceled, "context canceled")
+		stream, reporter, cancel := newStream(t, func() error { return canceled })
+		cancel()
+		require.Eventually(t, func() bool { return len(reporter.completions()) == 1 }, time.Second, time.Millisecond)
+		require.ErrorIs(t, stream.RecvMsg(nil), canceled)
+		require.Len(t, reporter.completions(), 1)
+		require.Equal(t, codes.Canceled, status.Code(reporter.completions()[0]))
+	})
+	t.Run("EOF from send leaves the status to receive", func(t *testing.T) {
+		unavailable := status.Error(codes.Unavailable, "server went away")
+		stream, reporter, _ := newStream(t, func() error { return unavailable })
+		require.ErrorIs(t, stream.SendMsg(nil), io.EOF)
+		require.Empty(t, reporter.completions())
+		require.ErrorIs(t, stream.RecvMsg(nil), unavailable)
+		require.Equal(t, []error{unavailable}, reporter.completions())
+	})
+	t.Run("cancel during receive", func(t *testing.T) {
+		pending, release := make(chan struct{}), make(chan struct{})
+		unavailable := status.Error(codes.Unavailable, "server went away")
+		stream, reporter, cancel := newStream(t, func() error {
+			close(pending)
+			<-release
+			return unavailable
+		})
+		done := make(chan error)
+		go func() { done <- stream.RecvMsg(nil) }()
+		<-pending
+		cancel()
+		time.Sleep(20 * time.Millisecond) // Give a wrong report the time to arrive.
+		require.Empty(t, reporter.completions())
+		close(release)
+		require.ErrorIs(t, <-done, unavailable)
+		require.Equal(t, []error{unavailable}, reporter.completions())
+	})
 }
 
 func (s *ClientInterceptorTestSuite) TestBiStreamingReporting() {
