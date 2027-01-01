@@ -48,6 +48,20 @@ func TestFieldsInjectExtractFromContext(t *testing.T) {
 	require.Equal(t, Fields{"a", "changed", "b", "2"}, f)
 }
 
+func TestFieldsWithUniqueDuplicates(t *testing.T) {
+	// Duplicates within the added fields are deduplicated, first occurrence wins.
+	f := Fields{"a", "1"}.WithUnique(Fields{"b", "2", "b", "changed", "a", "changed"})
+	require.Equal(t, Fields{"a", "1", "b", "2"}, f)
+
+	// Duplicates within the current fields are deduplicated too.
+	f = Fields{"a", "1", "a", "changed", "b", "2"}.WithUnique(Fields{"c", "3"})
+	require.Equal(t, Fields{"a", "1", "b", "2", "c", "3"}, f)
+
+	// InjectFields with a repeated key keeps only the first value.
+	c := InjectFields(context.Background(), Fields{"a", "1", "a", "changed"})
+	require.Equal(t, Fields{"a", "1"}, ExtractFields(c))
+}
+
 func TestFieldsDelete(t *testing.T) {
 	f := Fields{"a", "1", "b", "2"}
 	f.Delete("a")

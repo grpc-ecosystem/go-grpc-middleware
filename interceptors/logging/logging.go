@@ -112,29 +112,18 @@ func (f *Fields) Delete(key string) {
 // WithUnique returns copy of fields which is the union of all unique keys.
 // Any duplicates in the added or current fields will be deduplicated where first occurrence takes precedence.
 func (f Fields) WithUnique(add Fields) Fields {
-	if len(add) == 0 {
-		n := make(Fields, len(f))
-		copy(n, f)
-		return n
-	}
-
-	existing := map[any]struct{}{}
-	i := f.Iterator()
-	for i.Next() {
-		k, _ := i.At()
-		existing[k] = struct{}{}
-	}
-
-	n := make(Fields, len(f), len(f)+len(add))
-	copy(n, f)
-
-	a := add.Iterator()
-	for a.Next() {
-		k, v := a.At()
-		if _, ok := existing[k]; ok {
-			continue
+	existing := map[string]struct{}{}
+	n := make(Fields, 0, len(f)+len(add))
+	for _, src := range []Fields{f, add} {
+		i := src.Iterator()
+		for i.Next() {
+			k, v := i.At()
+			if _, ok := existing[k]; ok {
+				continue
+			}
+			existing[k] = struct{}{}
+			n = append(n, k, v)
 		}
-		n = append(n, k, v)
 	}
 	return n
 }
